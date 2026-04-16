@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Habit Tracker</title>
+</head>
+<body>
+
+<h1>Habit Tracker</h1>
+
+<input type="text" id="name" placeholder="Habit Name">
+<input type="number" id="cost" placeholder="Cost per Day">
+<button onclick="addHabit()">Add Habit</button>
+
+<h2>Habits</h2>
+<ul id="habitList"></ul>
+
+<script>
+async function addHabit() {
+    const name = document.getElementById("name").value;
+    const cost = document.getElementById("cost").value;
+
+    await fetch("http://localhost:8080/habits", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            name: name,
+            costPerDay: parseFloat(cost)
+        })
+    });
+
+    loadHabits();
+}
+
+async function loadHabits() {
+    const response = await fetch("http://localhost:8080/habits");
+    const habits = await response.json();
+
+    const list = document.getElementById("habitList");
+    list.innerHTML = "";
+
+    habits.forEach(h => {
+        const li = document.createElement("li");
+        li.innerText = h.name + " - ₹" + h.costPerDay;
+        list.appendChild(li);
+    });
+}
+
+loadHabits();
+</script>
+
+</body>
+</html>
