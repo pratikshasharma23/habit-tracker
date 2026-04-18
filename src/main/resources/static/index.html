@@ -2,53 +2,320 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Habit Tracker</title>
+    <title>Habit Cost Tracker</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: auto;
+        }
+
+        h1 {
+            text-align: center;
+        }
+
+        .box {
+            background: rgba(255,255,255,0.1);
+            padding: 15px;
+            border-radius: 12px;
+            margin: 15px 0;
+            backdrop-filter: blur(10px);
+        }
+
+        input {
+            padding: 10px;
+            margin: 5px;
+            border-radius: 6px;
+            border: none;
+        }
+
+        button {
+            padding: 8px 12px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        .add-btn { background: #00c9a7; color: white; }
+        .edit-btn { background: #ffd166; }
+        .delete-btn { background: #ef476f; color: white; }
+        .goal-btn { background: #06d6a0; }
+
+        .card {
+            background: rgba(255,255,255,0.15);
+            padding: 12px;
+            border-radius: 10px;
+            margin: 10px 0;
+        }
+
+        .highlight {
+            color: #ffd166;
+        }
+
+        canvas {
+            background: white;
+            border-radius: 10px;
+        }
+
+        /* Progress Bar */
+        .progress-container {
+            margin-top: 15px;
+        }
+
+        .progress-bg {
+            width: 100%;
+            height: 20px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #00f5a0, #00d9f5);
+            transition: width 1s ease;
+        }
+    </style>
 </head>
+
 <body>
 
-<h1>Habit Tracker</h1>
+<div class="container">
 
-<input type="text" id="name" placeholder="Habit Name">
-<input type="number" id="cost" placeholder="Cost per Day">
-<button onclick="addHabit()">Add Habit</button>
+<h1>💰 Habit Cost Tracker</h1>
 
-<h2>Habits</h2>
-<ul id="habitList"></ul>
+<div class="box">
+    <input type="text" id="name" placeholder="Habit Name">
+    <input type="number" id="cost" placeholder="Cost per Day">
+    <button id="mainButton" class="add-btn" onclick="addHabit()">Add Habit</button>
+</div>
+
+<div class="box">
+    <h3>🎯 Set Your Goal</h3>
+    <input type="text" id="goalName" placeholder="Goal (e.g. Bike)">
+    <input type="number" id="goalAmount" placeholder="Amount (₹)">
+    <input type="number" id="goalMonths" placeholder="Time (months)">
+    <button class="goal-btn" onclick="calculateGoal()">Calculate</button>
+
+    <p id="goalResult"></p>
+    <p id="suggestions"></p>
+
+    <div id="progressSection" class="progress-container" style="display:none;">
+        <p id="progressText"></p>
+        <div class="progress-bg">
+            <div id="progressBar" class="progress-bar"></div>
+        </div>
+    </div>
+</div>
+
+<div class="box">
+    <h2 id="totalCost">Total Monthly Cost: ₹0</h2>
+    <h2 id="totalSavings">Potential Savings: ₹0</h2>
+</div>
+
+<div id="habitList"></div>
+
+<div class="box">
+    <canvas id="costChart"></canvas>
+</div>
+
+</div>
 
 <script>
+
+let chart;
+let globalHabits = [];
+
+// ➕ ADD
 async function addHabit() {
     const name = document.getElementById("name").value;
     const cost = document.getElementById("cost").value;
 
     await fetch("http://localhost:8080/habits", {
         method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             name: name,
             costPerDay: parseFloat(cost)
         })
     });
 
+    document.getElementById("name").value = "";
+    document.getElementById("cost").value = "";
+
     loadHabits();
 }
 
+// 📥 LOAD
 async function loadHabits() {
     const response = await fetch("http://localhost:8080/habits");
     const habits = await response.json();
 
+    globalHabits = habits;
+
     const list = document.getElementById("habitList");
     list.innerHTML = "";
 
+    let totalMonthly = 0;
+    let labels = [];
+    let data = [];
+
     habits.forEach(h => {
-        const li = document.createElement("li");
-        li.innerText = h.name + " - ₹" + h.costPerDay;
-        list.appendChild(li);
+        const monthly = h.costPerDay * 30;
+        const yearly = h.costPerDay * 365;
+
+        totalMonthly += monthly;
+
+        labels.push(h.name);
+        data.push(monthly);
+
+        const div = document.createElement("div");
+        div.className = "card";
+
+        div.innerHTML = `
+            <h3>${h.name}</h3>
+            <p>₹${h.costPerDay}/day</p>
+            <p><strong>₹${monthly}/month | ₹${yearly}/year</strong></p>
+            <button class="edit-btn" onclick="editHabit(${h.id}, '${h.name}', ${h.costPerDay})">Edit</button>
+            <button class="delete-btn" onclick="deleteHabit(${h.id})">Delete</button>
+        `;
+
+        list.appendChild(div);
+    });
+
+    document.getElementById("totalCost").innerText =
+        "Total Monthly Cost: ₹" + totalMonthly;
+
+    document.getElementById("totalSavings").innerText =
+        "Potential Savings: ₹" + totalMonthly;
+
+    renderChart(labels, data);
+}
+
+// 🎯 GOAL CALCULATION (SMART VERSION)
+function calculateGoal() {
+    const amount = parseFloat(document.getElementById("goalAmount").value);
+    const months = parseFloat(document.getElementById("goalMonths").value);
+
+    if (!amount || !months) return;
+
+    const required = amount / months;
+
+    document.getElementById("goalResult").innerText =
+        `You need to save ₹${required.toFixed(0)} per month`;
+
+    let bestSuggestion = "";
+
+    for (let h of globalHabits) {
+        let monthly = h.costPerDay * 30;
+
+        if (monthly >= required) {
+            let daysToSkip = Math.ceil((required / monthly) * 30);
+            let newMonthly = monthly - required;
+
+            bestSuggestion = `👉 Cut ${h.name}: skip ${daysToSkip} days/month → New cost ₹${newMonthly.toFixed(0)}/month → Save ₹${required.toFixed(0)}`;
+            break;
+        }
+    }
+
+    if (bestSuggestion === "") {
+        bestSuggestion = "⚠️ Combine multiple habits to reach goal";
+    }
+
+    document.getElementById("suggestions").innerText = bestSuggestion;
+
+    updateProgress(required);
+}
+
+// 📊 PROGRESS BAR
+function updateProgress(required) {
+    let total = 0;
+    globalHabits.forEach(h => total += h.costPerDay * 30);
+
+    let progress = (total / required) * 100;
+
+    document.getElementById("progressSection").style.display = "block";
+
+    document.getElementById("progressBar").style.width =
+        Math.min(progress, 150) + "%";
+
+    if (progress >= 100) {
+        document.getElementById("progressText").innerText =
+            "🎉 You can achieve this goal!";
+    } else {
+        document.getElementById("progressText").innerText =
+            `Progress: ${progress.toFixed(0)}%`;
+    }
+}
+
+// 📊 CHART
+function renderChart(labels, data) {
+    const ctx = document.getElementById("costChart").getContext("2d");
+
+    if (chart) chart.destroy();
+
+    chart = new Chart(ctx, {
+        type: "bar",
+        data: {
+            labels: labels,
+            datasets: [{
+                label: "Monthly Cost (₹)",
+                data: data
+            }]
+        }
     });
 }
 
+// ❌ DELETE
+async function deleteHabit(id) {
+    await fetch(`http://localhost:8080/habits/${id}`, {
+        method: "DELETE"
+    });
+    loadHabits();
+}
+
+// ✏️ EDIT
+function editHabit(id, name, cost) {
+    document.getElementById("name").value = name;
+    document.getElementById("cost").value = cost;
+
+    const button = document.getElementById("mainButton");
+    button.innerText = "Update Habit";
+
+    button.onclick = async function () {
+        await fetch(`http://localhost:8080/habits/${id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: document.getElementById("name").value,
+                costPerDay: parseFloat(document.getElementById("cost").value)
+            })
+        });
+
+        button.innerText = "Add Habit";
+        button.onclick = addHabit;
+
+        document.getElementById("name").value = "";
+        document.getElementById("cost").value = "";
+
+        loadHabits();
+    };
+}
+
+// 🚀 INIT
 loadHabits();
+
 </script>
 
 </body>
